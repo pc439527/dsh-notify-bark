@@ -4,14 +4,12 @@
  * The service rides DSH's Typert Remote path: `TypertRemoteService` publishes
  * the binding, the Gateway discovers the `@Remote` methods (SRC mode derives
  * the descriptor from the live method signatures), and every browser call
- * crosses the authenticated shared /api channel the same way the official
- * surfaces do. The service stays business-only: validation, masked reads, and
- * Host-side persistence.
+ * crosses the authenticated shared /api channel.
  * @module dsh-notify-bark/bark-remote
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
-import { type BarkSettings } from './settings-store.ts';
+import { type BarkDeliveryRecord, type BarkSettings } from './constants.ts';
 import { type BarkGetValue, type BarkSetPatch, type BarkSetResult, type BarkTestResult } from './remote-contract.ts';
 /** What the Remote service needs from the plugin body. */
 export interface BarkRemoteDeps {
@@ -21,6 +19,10 @@ export interface BarkRemoteDeps {
     deliverySignal?: AbortSignal;
     /** Persist a validated patch into the plugin's settings namespace. */
     update(patch: BarkSetPatch): Promise<void>;
+    /** Read the most recent Host-side delivery outcome (optional). */
+    getLastDelivery?: () => BarkDeliveryRecord | null;
+    /** Record the outcome of a delivery attempt (optional). */
+    recordDelivery?: (record: BarkDeliveryRecord) => void;
 }
 /**
  * The barkNotify Remote service: get / set / test over the shared /api channel.

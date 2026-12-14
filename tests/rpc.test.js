@@ -59,3 +59,31 @@ test('validateSetPatch accepts a pasted curl example but rejects non-URL text', 
   assert.ok(bad.message.includes('valid http(s) URL'))
   assert.equal(bad.patch, undefined)
 })
+
+test('validateSetPatch handles clearBarkUrl, quiet hours, minDurationSec, sound, and dshBaseUrl', () => {
+  assert.deepEqual(validateSetPatch({ clearBarkUrl: true }).patch, { barkUrl: '' })
+  assert.ok(validateSetPatch({ clearBarkUrl: true, barkUrl: 'https://api.day.app/k' }).message.includes('cannot set barkUrl and clearBarkUrl'))
+
+  const good = validateSetPatch({
+    includeSubagents: true,
+    sound: '  minuet  ',
+    dshBaseUrl: 'https://dsh.example.com/',
+    minDurationSec: 15,
+    quietHoursEnabled: true,
+    quietHoursStart: '23:00',
+    quietHoursEnd: '07:30',
+    quietHoursMode: 'mute',
+  })
+  assert.equal(good.message, undefined)
+  assert.equal(good.patch.includeSubagents, true)
+  assert.equal(good.patch.sound, 'minuet')
+  assert.equal(good.patch.dshBaseUrl, 'https://dsh.example.com')
+  assert.equal(good.patch.minDurationSec, 15)
+  assert.equal(good.patch.quietHoursMode, 'mute')
+
+  assert.equal(validateSetPatch({ dshBaseUrl: '   ' }).patch.dshBaseUrl, '')
+  assert.ok(validateSetPatch({ dshBaseUrl: 'not-a-url' }).message.includes('valid http(s) URL'))
+  assert.ok(validateSetPatch({ minDurationSec: -1 }).message.includes('integer between 0 and 3600'))
+  assert.ok(validateSetPatch({ quietHoursStart: '25:00' }).message.includes('HH:MM'))
+  assert.ok(validateSetPatch({ quietHoursMode: 'loud' }).message.includes('"mute" or "passive"'))
+})

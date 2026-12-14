@@ -136,10 +136,9 @@ function findInputByAriaLabel(tree, label) {
 /** Boot a real Host plugin with live mutable config and revision-checked settings store. */
 async function bootLiveHost(initialOverrides = {}) {
   const values = {
-    enabled: true,
+    ...DEFAULT_SETTINGS,
     barkUrl: 'https://api.day.app/testkey',
     events: { ...DEFAULT_SETTINGS.events },
-    includeAssistantText: true,
     maxBodyChars: 50,
     group: 'DeepSeek Harness-ZQ0621',
     ...initialOverrides,
@@ -151,6 +150,14 @@ async function bootLiveHost(initialOverrides = {}) {
     includeAssistantText: { get: () => values.includeAssistantText },
     maxBodyChars: { get: () => values.maxBodyChars },
     group: { get: () => values.group },
+    includeSubagents: { get: () => values.includeSubagents },
+    sound: { get: () => values.sound },
+    dshBaseUrl: { get: () => values.dshBaseUrl },
+    minDurationSec: { get: () => values.minDurationSec },
+    quietHoursEnabled: { get: () => values.quietHoursEnabled },
+    quietHoursStart: { get: () => values.quietHoursStart },
+    quietHoursEnd: { get: () => values.quietHoursEnd },
+    quietHoursMode: { get: () => values.quietHoursMode },
   }
   let revision = 1
   const writes = []
@@ -408,10 +415,15 @@ test('out-of-range values clamp, save failures roll back and display alert, and 
   assert.equal(alerts.length, 1)
   assert.ok(String(alerts[0].props.children).includes('disk full'))
 
-  // Bark Group can be cleared to '' and retyped without snapping back.
+  // Bark Group can be cleared to '' and persisted, or retyped without snapping back.
   findInputByAriaLabel(tree, 'groupLabel').props.onChange({ target: { value: '' } })
   tree = renderSection(props())
   assert.equal(findInputByAriaLabel(tree, 'groupLabel').props.value, '')
+  findInputByAriaLabel(tree, 'groupLabel').props.onBlur()
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(host.values.group, '')
+
+  tree = renderSection(props())
   findInputByAriaLabel(tree, 'groupLabel').props.onChange({ target: { value: 'NewGroup' } })
   tree = renderSection(props())
   findInputByAriaLabel(tree, 'groupLabel').props.onBlur()
@@ -419,6 +431,30 @@ test('out-of-range values clamp, save failures roll back and display alert, and 
   assert.equal(host.values.group, 'NewGroup')
   tree = renderSection(props())
   assert.equal(findInputByAriaLabel(tree, 'groupLabel').props.value, 'NewGroup')
+
+  // Clear button removes stored barkUrl via clearBarkUrl: true.
+  const clearBtn = findNodes(tree, (n) => n.type === 'button' && n.props?.children === 'urlClear')[0]
+  assert.ok(clearBtn, 'clear endpoint button should render when configured')
+  clearBtn.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(host.values.barkUrl, '')
+  assert.equal(controller.store.getSnapshot().urlConfigured, false)
+
+  // Save minDurationSec, sound, and dshBaseUrl.
+  tree = renderSection(props())
+  findInputByAriaLabel(tree, 'minDurationSec').props.onChange({ target: { value: '30' } })
+  tree = renderSection(props())
+  findInputByAriaLabel(tree, 'minDurationSec').props.onBlur()
+  findInputByAriaLabel(tree, 'soundLabel').props.onChange({ target: { value: 'calypso' } })
+  tree = renderSection(props())
+  findInputByAriaLabel(tree, 'soundLabel').props.onBlur()
+  findInputByAriaLabel(tree, 'dshBaseUrlLabel').props.onChange({ target: { value: 'https://dsh.example.com/' } })
+  tree = renderSection(props())
+  findInputByAriaLabel(tree, 'dshBaseUrlLabel').props.onBlur()
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(host.values.minDurationSec, 30)
+  assert.equal(host.values.sound, 'calypso')
+  assert.equal(host.values.dshBaseUrl, 'https://dsh.example.com')
 })
 
 test('concurrent saves serialize cleanly and updated maxBodyChars takes effect on Bark push notifications', async () => {

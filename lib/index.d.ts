@@ -10,7 +10,8 @@
  *   3. the barkNotify Typert Remote the settings section reads and writes
  *      through the shared /api channel (the Bark URL never rides a read).
  *
- * The browser half (the `./client` entry) registers the settings section.
+ * The browser half (the `./client` entry) registers the settings section and
+ * its navigation icon.
  * @module dsh-notify-bark
  */
 import { Context } from '@deepseek-ai/cordis';
@@ -23,8 +24,8 @@ export declare const name = "bark-notify";
  */
 export declare const inject: string[];
 /**
- * The plugin entry's profile id. DSH 0.2 addresses settings by profile entry
- * id, and `cordis.patch.yml` inserts this row as `bark-notify`; every write
+ * The plugin entry's profile id. DSH addresses settings by profile entry id,
+ * and `cordis.patch.yml` inserts this row as `bark-notify`; every write
  * through `ctx.settings` is keyed by this value.
  */
 export declare const PROFILE_ENTRY_ID = "bark-notify";

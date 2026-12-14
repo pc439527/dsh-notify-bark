@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BARK_ERROR_CODES, BarkSendError, buildTestPayload, sendBark } from '../lib/bark-service.js'
+import { BARK_ERROR_CODES, BarkSendError, buildSessionUrl, buildTestPayload, sendBark } from '../lib/bark-service.js'
 
 const ENDPOINT = 'https://api.day.app/testkey/'
 
@@ -71,7 +71,7 @@ test('sendBark aborts on timeout and reports BARK_TIMEOUT', async () => {
     })
   })
   await assert.rejects(
-    () => sendBark(ENDPOINT, { title: 't', body: 'b' }, 50),
+    () => sendBark(ENDPOINT, { title: 't', body: 'b' }, 50, undefined, 0),
     (error) => error instanceof BarkSendError && error.code === BARK_ERROR_CODES.TIMEOUT,
   )
 })
@@ -79,14 +79,59 @@ test('sendBark aborts on timeout and reports BARK_TIMEOUT', async () => {
 test('sendBark folds network failures into BARK_NETWORK_ERROR', async () => {
   globalThis.fetch = async () => { throw new TypeError(`fetch failed for ${ENDPOINT}`) }
   await assert.rejects(
-    () => sendBark(ENDPOINT, { title: 't', body: 'b' }),
+    () => sendBark(ENDPOINT, { title: 't', body: 'b' }, 5000, undefined, 0),
     (error) => error instanceof BarkSendError && error.code === BARK_ERROR_CODES.NETWORK_ERROR && !error.message.includes('testkey'),
   )
 })
 
-test('buildTestPayload carries the group and an active level', () => {
-  const payload = buildTestPayload('DeepSeek Harness')
+test('sendBark retries transient 5xx and network failures and succeeds when recovered', async () => {
+  let attempts = 0
+  globalThis.fetch = async () => {
+    attempts += 1
+    if (attempts === 1) return new Response('upstream error', { status: 502 })
+    if (attempts === 2) throw new TypeError('temporary reset')
+    return new Response('{"code":200}', { status: 200 })
+  }
+  await sendBark(ENDPOINT, { title: 't', body: 'b' }, 5000, undefined, 2, 10)
+  assert.equal(attempts, 3)
+})
+
+test('sendBark does not retry 4xx client errors', async () => {
+  let attempts = 0
+  globalThis.fetch = async () => {
+    attempts += 1
+    return new Response('bad request', { status: 400 })
+  }
+  await assert.rejects(
+    () => sendBark(ENDPOINT, { title: 't', body: 'b' }, 5000, undefined, 2, 10),
+    (error) => error instanceof BarkSendError && error.code === BARK_ERROR_CODES.HTTP_ERROR && error.status === 400,
+  )
+  assert.equal(attempts, 1)
+})
+
+test('sendBark aborts immediately during retry backoff when lifetime signal fires', async () => {
+  const controller = new AbortController()
+  let attempts = 0
+  globalThis.fetch = async () => {
+    attempts += 1
+    setTimeout(() => controller.abort(), 15)
+    throw new TypeError('offline')
+  }
+  await assert.rejects(
+    () => sendBark(ENDPOINT, { title: 't', body: 'b' }, 5000, controller.signal, 2, 500),
+    (error) => error instanceof BarkSendError && error.code === BARK_ERROR_CODES.CANCELLED,
+  )
+  assert.equal(attempts, 1)
+})
+
+test('buildSessionUrl and buildTestPayload carry optional sound and dshBaseUrl', () => {
+  assert.equal(buildSessionUrl('', 'sess-1'), undefined)
+  assert.equal(buildSessionUrl('https://dsh.example.com/', 'sess/1'), 'https://dsh.example.com/?session=sess%2F1')
+  assert.equal(buildSessionUrl('https://dsh.example.com/app/'), 'https://dsh.example.com/app')
+  const payload = buildTestPayload('DeepSeek Harness', 'minuet', 'https://dsh.example.com/')
   assert.equal(payload.group, 'DeepSeek Harness')
   assert.equal(payload.level, 'active')
+  assert.equal(payload.sound, 'minuet')
+  assert.equal(payload.url, 'https://dsh.example.com')
   assert.ok(payload.body.includes('Bark'))
 })

@@ -2,14 +2,14 @@
 
 [![awesome · DSH plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 
-> **License:** MIT · **Requires:** Node ^22.19 · **DSH:** 0.2.2-rc.1（内联 client 模块表时代） · **Platform:** DSH Host + Web 设置页
+> **License:** MIT · **Requires:** Node ^24.22.3 || >=26.13.1 · **DSH:** 0.3.0-rc.1（`^0.3.0-alpha.1`） · **Platform:** DSH Host + Web 设置页
 
 **[English](README.md) · [简体中文](README.zh-CN.md)**
 
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的 [Bark](https://github.com/Finb/Bark) 推送通知插件：**DSH Host 端**监听回合结束、等待回答、等待授权等事件，通过 Bark Server 把通知推送到 iPhone。通知完全在 Host 发送，关闭或刷新浏览器不影响推送。运行 Host 的电脑需要保持唤醒，DSH 持续运行且网络可用。
 
-- **Host 半端**（`src/index.ts` + `lib/*.js`）：session/event 监听 + Bark HTTP 发送 + 插件条目自带的 `Config` schema（volatile 字段经 DSH 0.2 的 `ctx.settings` 配置文档持久化并热生效）+ barkNotify Typert Remote（随共享 `/api` 通道提供）。
-- **浏览器半端**（`src/client/` + `lib/client.js`）：注册 settings.section 插槽，表单经挂载的 `barkNotify` Remote 命名空间读写 Host 配置；**Bark 地址永不下发到浏览器**，只显示脱敏状态（已配置：`••••••••3F82`）。
+- **Host 半端**（`src/index.ts` + `lib/*.js`）：session/event 监听 + Bark HTTP 发送 + 插件条目自带的 `Config` schema（volatile 字段经 DSH 的 `ctx.settings` 配置文档持久化并热生效）+ barkNotify Typert Remote（随共享 `/api` 通道提供）。
+- **浏览器半端**（`src/client/` + 自动构建的 `lib/client.js`）：同时注册 `settings.section` 与 `settings.section.icon` 插槽，表单经挂载的 `barkNotify` Remote 命名空间读写 Host 配置；**Bark 地址永不下发到浏览器**，只显示脱敏状态（已配置：`••••••••3F82`），并支持一键清除已保存地址。
 
 <p align="center">
   <img width="900" alt="image" src="docs/images/settings-page.png" />
@@ -37,7 +37,16 @@
 | 🔐 等待你的授权 | `approval/asked` | 开 | `timeSensitive` |
 | 📋 计划待确认 | `tool/call` `exit_plan_mode` | 关 | `timeSensitive` |
 
-标题固定为工作区名（`session.header.cwd` 最后一级），状态放在 body 第一行；可选附带 AI 最后一段回复、body 长度上限、Bark Group。
+标题固定为工作区名（`session.header.cwd` 最后一级），状态放在 body 第一行。
+
+### 增强特性（v0.3.0）
+
+- **子会话过滤**：DSH 0.3 的子代理会话（`origin: 'subagent'`）默认不推送，避免多子代理并发刷屏；如需接收可在设置页开启「包含子会话通知」。
+- **最小完成耗时过滤**：耗时短于设定秒数的「任务完成 / 已中止」不推送（`0` 表示不限制）；错误、授权、提问、计划确认类通知始终推送。
+- **免打扰时段（Quiet Hours）**：按 Host 本机时间判定，支持跨午夜时段（如 `23:00 → 08:00`），可选「静默推送（降级为 `passive` 且不响铃）」或「完全静音（跳过推送）」。
+- **Bark 铃声与点击直达会话**：支持配置自定义 Bark 铃声（如 `minuet` / `bell` / `calypso`）以及 DSH Web 跳转基址，点击手机通知即可打开对应会话。
+- **瞬时失败重试与状态可见**：网络抖动、超时或 5xx 自动指数退避重试（4xx 不重试），设置页展示最近一次推送状态与时间。
+- **细分中止原因**：DSH 0.3 `aborted` 事件自动区分手动中止、父会话中止、Hook 拦截或宿主关闭。
 
 ## 安装
 
@@ -81,10 +90,10 @@
 
 ## 开发
 
-    pnpm install              # typescript / @types/node + DSH 0.2 peer 类型（锁文件 pnpm-lock.yaml）
-    pnpm run typecheck        # 用已安装的 DSH 0.2 包类型检查 Host 半端
-    pnpm run typecheck:client # 用 DSH 0.2 client 包类型检查浏览器半端源码
-    pnpm run build            # tsc 编译 Host 半端到 lib/；client bundle 直接维护在 lib/client.js
+    pnpm install              # typescript / @types/node + DSH 0.3 peer 类型（锁文件 pnpm-lock.yaml）
+    pnpm run typecheck        # 用已安装的 DSH 0.3 包类型检查 Host 半端
+    pnpm run typecheck:client # 用 DSH 0.3 client 包类型检查浏览器半端源码
+    pnpm run build            # tsc 编译 Host 半端到 lib/，并通过 esbuild 从 src/client/ 自动打包 lib/client.js
     pnpm test                 # node:test 单元 + 冒烟测试（发送 / 映射 / 默认值 / 去重 / 脱敏 / remote 契约 / client bundle）
 
 ## 结构

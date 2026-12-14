@@ -17,12 +17,9 @@ test('host runtime imports are declared as production dependencies', () => {
 
 function liveConfig(overrides = {}) {
   const values = {
-    enabled: true,
+    ...DEFAULT_SETTINGS,
     barkUrl: 'https://api.day.app/testkey/',
     events: { ...DEFAULT_SETTINGS.events },
-    includeAssistantText: true,
-    maxBodyChars: 300,
-    group: 'DeepSeek Harness',
     ...overrides,
   }
   const live = {
@@ -32,6 +29,14 @@ function liveConfig(overrides = {}) {
     includeAssistantText: { get: () => values.includeAssistantText },
     maxBodyChars: { get: () => values.maxBodyChars },
     group: { get: () => values.group },
+    includeSubagents: { get: () => values.includeSubagents },
+    sound: { get: () => values.sound },
+    dshBaseUrl: { get: () => values.dshBaseUrl },
+    minDurationSec: { get: () => values.minDurationSec },
+    quietHoursEnabled: { get: () => values.quietHoursEnabled },
+    quietHoursStart: { get: () => values.quietHoursStart },
+    quietHoursEnd: { get: () => values.quietHoursEnd },
+    quietHoursMode: { get: () => values.quietHoursMode },
   }
   return { values, live }
 }
@@ -235,7 +240,7 @@ test('shipped client bundle mounts the remote and registers the settings section
       }
     }
     if (specifier === 'react') return { useState: (value) => [value, () => {}] }
-    if (specifier === 'react/jsx-runtime') return { jsx: () => null, jsxs: () => null }
+    if (specifier === 'react/jsx-runtime') return { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) }
     throw new Error('unexpected client require: ' + specifier)
   }
   const exports = registration.factory(require)
@@ -305,15 +310,100 @@ test('shipped client bundle mounts the remote and registers the settings section
   assert.equal(dictionaries[0].ns, 'bark-notify')
   assert.ok(dictionaries[0].dicts.zh && dictionaries[0].dicts.en)
 
-  assert.equal(registered.length, 1)
-  assert.equal(registered[0].options.name, 'settings.section')
-  assert.equal(registered[0].options.id, 'bark-notify')
-  assert.equal(typeof registered[0].component, 'function')
+  assert.equal(registered.length, 2)
+  const sectionReg = registered.find((entry) => entry.options.name === 'settings.section')
+  const iconReg = registered.find((entry) => entry.options.name === 'settings.section.icon')
+  assert.ok(sectionReg, 'settings.section registered')
+  assert.ok(iconReg, 'settings.section.icon registered')
+  assert.equal(sectionReg.options.id, 'bark-notify')
+  assert.equal(iconReg.options.id, 'bark-notify')
+  assert.equal(typeof sectionReg.component, 'function')
+  assert.equal(typeof iconReg.component, 'function')
+  const iconTree = iconReg.component({ size: 16, active: true })
+  assert.equal(iconTree.type, 'svg')
+  assert.equal(iconTree.props.width, 16)
 
-  const injected = registered[0].options.inject()
+  const injected = sectionReg.options.inject()
   assert.equal(typeof injected.t, 'function')
   assert.equal(typeof injected.controller.save, 'function')
   const snapshot = injected.hooks.snapshot.getSnapshot()
   assert.ok(snapshot.status === 'loading' || snapshot.status === 'ready')
   assert.ok(calls.includes('get'))
+})
+
+test('barkNotify.set({ clearBarkUrl: true }) clears stored endpoint and test() updates lastDelivery', async () => {
+  const cfg = liveConfig()
+  const stub = settingsStub({
+    async update(ns, patch, revision) {
+      this.writes.push({ ns, patch, revision })
+      if (typeof patch.barkUrl === 'string') cfg.values.barkUrl = patch.barkUrl
+    },
+  })
+  const boot = await bootHost(cfg.live, stub)
+
+  globalThis.fetch = async () => new Response('{"code":200}', { status: 200 })
+  await boot.remote.test('MyGroup')
+  let got = await boot.remote.get()
+  assert.equal(got.status.configured, true)
+  assert.equal(got.status.lastDelivery?.ok, true)
+  assert.equal(got.status.lastDelivery?.event, 'test')
+
+  await boot.remote.set({ clearBarkUrl: true })
+  assert.equal(stub.writes.at(-1).patch.barkUrl, '')
+  got = await boot.remote.get()
+  assert.equal(got.status.configured, false)
+  assert.equal(got.status.masked, '')
+})
+
+test('session/event listener filters subagents, enforces minDurationSec, and attaches sound & session url', async () => {
+  const pushed = []
+  globalThis.fetch = async (_url, init) => {
+    pushed.push(JSON.parse(init.body))
+    return new Response('{"code":200}', { status: 200 })
+  }
+  const cfg = liveConfig({
+    includeSubagents: false,
+    sound: 'bell',
+    dshBaseUrl: 'https://dsh.example.com/',
+    minDurationSec: 60,
+  })
+  const boot = await bootHost(cfg.live, settingsStub())
+
+  // 1) Subagent session is ignored when includeSubagents is false.
+  boot.listener(
+    { id: 'sub-1', header: { cwd: '/tmp/proj', origin: 'subagent' } },
+    { seq: 1, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+  )
+  // 2) Short completed turn (< 60s) is ignored.
+  boot.listener(
+    { id: 'main-1', header: { cwd: '/tmp/proj' } },
+    { seq: 1, type: 'turn/start', data: { turn: 1 } },
+  )
+  boot.listener(
+    { id: 'main-1', header: { cwd: '/tmp/proj' } },
+    { seq: 2, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+  )
+  // 3) Error turn is NEVER suppressed by minDurationSec, and carries sound + session url.
+  boot.listener(
+    { id: 'main-2', header: { cwd: '/tmp/proj' } },
+    { seq: 1, type: 'turn/start', data: { turn: 1 } },
+  )
+  boot.listener(
+    { id: 'main-2', header: { cwd: '/tmp/proj' } },
+    { seq: 2, type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error: { message: 'boom' } } } },
+  )
+  // 4) Subagent pushes once includeSubagents is enabled.
+  cfg.values.includeSubagents = true
+  cfg.values.minDurationSec = 0
+  boot.listener(
+    { id: 'sub-2', header: { cwd: '/tmp/proj', origin: 'subagent' } },
+    { seq: 1, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+  )
+
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(pushed.length, 2)
+  assert.equal(pushed[0].sound, 'bell')
+  assert.equal(pushed[0].url, 'https://dsh.example.com/?session=main-2')
+  assert.ok(pushed[0].body.includes('boom'))
+  assert.equal(pushed[1].url, 'https://dsh.example.com/?session=sub-2')
 })

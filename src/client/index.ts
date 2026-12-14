@@ -1,12 +1,10 @@
 /**
  * dsh-notify-bark browser half — registers the "Bark 通知" settings section
- * and talks to the Host exclusively through the barkNotify Typert Remote
- * namespace on the shared /api channel (the Bark URL is a secret and only
- * travels browser → Host, on a set call).
+ * and its navigation icon (`settings.section.icon`), and talks to the Host
+ * exclusively through the barkNotify Typert Remote namespace on the shared
+ * `/api` channel (the Bark URL is a secret and only travels browser → Host).
  *
- * NOTE: the shipped bundle (lib/client.js) is the module-loader build of this
- * entry; this file is the readable TypeScript source it mirrors. Regenerate
- * with the plugin's build toolchain when available.
+ * Built into `lib/client.js` automatically by `scripts/sync-client.mjs`.
  * @module dsh-notify-bark/client
  */
 
@@ -17,16 +15,19 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: pulls the renderer's Context merge (ctx.slots) for typechecking.
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-// Type-only: pulls the settings package's SlotMap merge for 'settings.section'.
+// Type-only: pulls the settings package's SlotMap merge for 'settings.section' & 'settings.section.icon'.
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 // Type-only: pulls the Remote contribution contract for typing.
 import type { SnapshotSelectorHook, SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type { BarkDeliveryRecord } from '../constants.ts'
 import { barkRemote, type BarkGetValue, type BarkNotifyRemoteApi, type BarkSetPatch, type BarkSettingsView } from '../remote-contract.ts'
+import { BarkSectionIcon } from './BarkIcon.tsx'
 import { BarkSettingsSection } from './BarkSettings.tsx'
 import { en, zh, type BarkNotifyKey } from './locales.ts'
 
-export { BarkSettingsSection, parseBodyCharsDraft } from './BarkSettings.tsx'
+export { BarkSectionIcon } from './BarkIcon.tsx'
+export { BarkSettingsSection, parseBodyCharsDraft, parseDurationDraft } from './BarkSettings.tsx'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -56,6 +57,7 @@ export interface BarkSectionSnapshot {
   settings: BarkSettingsView | null
   urlConfigured: boolean
   urlMasked: string
+  lastDelivery: BarkDeliveryRecord | null
   saveError: string | null
   saving: boolean
   testing: boolean
@@ -74,6 +76,7 @@ export class BarkSectionController {
     settings: null,
     urlConfigured: false,
     urlMasked: '',
+    lastDelivery: null,
     saveError: null,
     saving: false,
     testing: false,
@@ -98,6 +101,7 @@ export class BarkSectionController {
         draft.settings = value.settings
         draft.urlConfigured = value.status.configured
         draft.urlMasked = value.status.masked
+        draft.lastDelivery = value.status.lastDelivery ?? null
         if (!preserveError) draft.saveError = null
       })
     } catch (error) {
@@ -124,6 +128,10 @@ export class BarkSectionController {
     this.store.update((draft) => {
       draft.saving = true
       draft.saveError = null
+      if (patch.clearBarkUrl === true) {
+        draft.urlConfigured = false
+        draft.urlMasked = ''
+      }
       if (draft.settings !== null) {
         const next = { ...draft.settings }
         if (patch.enabled !== undefined) next.enabled = patch.enabled
@@ -131,6 +139,14 @@ export class BarkSectionController {
         if (patch.includeAssistantText !== undefined) next.includeAssistantText = patch.includeAssistantText
         if (patch.maxBodyChars !== undefined) next.maxBodyChars = patch.maxBodyChars
         if (patch.group !== undefined) next.group = patch.group
+        if (patch.includeSubagents !== undefined) next.includeSubagents = patch.includeSubagents
+        if (patch.sound !== undefined) next.sound = patch.sound
+        if (patch.dshBaseUrl !== undefined) next.dshBaseUrl = patch.dshBaseUrl
+        if (patch.minDurationSec !== undefined) next.minDurationSec = patch.minDurationSec
+        if (patch.quietHoursEnabled !== undefined) next.quietHoursEnabled = patch.quietHoursEnabled
+        if (patch.quietHoursStart !== undefined) next.quietHoursStart = patch.quietHoursStart
+        if (patch.quietHoursEnd !== undefined) next.quietHoursEnd = patch.quietHoursEnd
+        if (patch.quietHoursMode !== undefined) next.quietHoursMode = patch.quietHoursMode
         draft.settings = next
       }
     })
@@ -182,12 +198,13 @@ export class BarkSectionController {
       this.store.update((draft) => {
         draft.testing = false
       })
+      void this.load()
     }
   }
 }
 
 /**
- * Register the Bark dictionaries and the settings section.
+ * Register the Bark dictionaries, the settings section, and its navigation icon.
  * @param ctx - client root context.
  */
 export function apply(ctx: ClientContext): void {
@@ -211,6 +228,11 @@ export function apply(ctx: ClientContext): void {
       label: () => t('nav'),
       inject: injected,
     }, BarkSettingsSection))
+
+    scope.slots.inject('settings.section.icon', () => scope.slots.register({
+      name: 'settings.section.icon',
+      id: 'bark-notify',
+    }, BarkSectionIcon))
   })
 }
 

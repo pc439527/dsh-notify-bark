@@ -1,4 +1,4 @@
-/* dsh-notify-bark settings section styling — mirrors lib/client.js css. */
+/* dsh-notify-bark settings section styling — bundled into lib/client.js via scripts/sync-client.mjs. */
 .section {
   max-width: 760px;
   color: var(--dsw-alias-label-primary);
@@ -99,8 +99,29 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+.select {
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  height: 32px;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  border-radius: 8px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.select:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+}
+
 .num {
   max-width: 110px;
+}
+
+.timeInput {
+  max-width: 120px;
+  flex: none;
 }
 
 .hint {
@@ -136,6 +157,10 @@
   cursor: default;
 }
 
+.buttonDanger {
+  color: var(--dsw-alias-state-error-primary);
+}
+
 .status {
   margin: 0;
   font-size: 12px;
@@ -144,10 +169,16 @@
 
 .statusOk {
   color: var(--dsw-alias-state-success-primary);
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .statusError {
   color: var(--dsw-alias-state-error-primary);
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .label {

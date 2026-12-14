@@ -4,15 +4,26 @@
  * section.
  *
  * The section talks to the Host through a Typert Remote namespace served on the
- * shared /api channel (DSH 0.2 standard, same path every official and
- * third-party Remote surface uses). The Bark URL only ever travels
- * browser → Host on a set call; reads answer with the masked status and never
- * echo the value back.
+ * shared /api channel. The Bark URL only ever travels browser → Host on a set
+ * call; reads answer with the masked status and never echo the value back.
  * @module dsh-notify-bark/remote-contract
  */
 
 import type { RemoteResult, TypertCodec, TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
-import { DEFAULT_SETTINGS, MAX_BODY_CHARS, MIN_BODY_CHARS, sanitizeBarkUrl, type BarkEventSettings, type BarkSettings as Settings } from './settings-store.ts'
+import {
+  DEFAULT_SETTINGS,
+  MAX_BODY_CHARS,
+  MAX_DURATION_SEC,
+  MAX_SOUND_LENGTH,
+  MIN_BODY_CHARS,
+  MIN_DURATION_SEC,
+  isValidTimeOfDay,
+  sanitizeBarkUrl,
+  sanitizeBaseUrl,
+  type BarkDeliveryRecord,
+  type BarkEventSettings,
+  type BarkSettings as Settings,
+} from './constants.ts'
 
 /** npm package that owns the Remote methods. */
 export const BARK_REMOTE_PACKAGE = 'dsh-notify-bark'
@@ -26,7 +37,7 @@ export const BARK_REMOTE_SERVICE = BARK_REMOTE_NAMESPACE
 /** Stable Cordis plugin name (matches the cordis.patch.yml insert id). */
 export const BARK_PLUGIN_NAME = 'bark-notify'
 
-/** Browser-facing view of the Bark URL: configured fact + masked tail only. */
+/** Browser-facing view of the Bark URL and latest delivery outcome. */
 export interface BarkStatusView {
   /** Whether the section master switch is on. */
   enabled: boolean
@@ -34,6 +45,8 @@ export interface BarkStatusView {
   configured: boolean
   /** Masked endpoint tail, e.g. "••••••••3F82" (empty when unconfigured). */
   masked: string
+  /** Most recent Host-side delivery outcome (in-memory, null before first push). */
+  lastDelivery?: BarkDeliveryRecord | null
 }
 
 /** Settings view sent to the browser — barkUrl is never included. */
@@ -58,8 +71,38 @@ export interface BarkTestResult {
 /**
  * set business parameter: the settings patch to persist. barkUrl is optional
  * and carries a NEW value only — the section never restates the stored secret.
+ * Pass `clearBarkUrl: true` to explicitly remove the stored Bark endpoint.
  */
-export type BarkSetPatch = Partial<Omit<Settings, 'events'>> & { events?: Partial<BarkEventSettings> }
+export type BarkSetPatch = Partial<Omit<Settings, 'events'>> & {
+  events?: Partial<BarkEventSettings>
+  clearBarkUrl?: boolean
+}
+
+const ALLOWED_PATCH_KEYS = new Set([
+  'enabled',
+  'barkUrl',
+  'clearBarkUrl',
+  'events',
+  'includeAssistantText',
+  'maxBodyChars',
+  'group',
+  'includeSubagents',
+  'sound',
+  'dshBaseUrl',
+  'minDurationSec',
+  'quietHoursEnabled',
+  'quietHoursStart',
+  'quietHoursEnd',
+  'quietHoursMode',
+])
+
+const BOOLEAN_KEYS = new Set([
+  'enabled',
+  'includeAssistantText',
+  'includeSubagents',
+  'quietHoursEnabled',
+  'clearBarkUrl',
+])
 
 /** Guard a set patch against unknown fields and wrong scalar types. */
 export function validateSetPatch(patch: unknown): { message?: string; patch?: BarkSetPatch } {
@@ -67,25 +110,30 @@ export function validateSetPatch(patch: unknown): { message?: string; patch?: Ba
     return { message: 'set: patch must be an object' }
   }
   const record = patch as Record<string, unknown>
-  const allowed = new Set([
-    'enabled',
-    'barkUrl',
-    'events',
-    'includeAssistantText',
-    'maxBodyChars',
-    'group',
-  ])
   for (const [key, value] of Object.entries(record)) {
-    if (!allowed.has(key)) return { message: `set: unknown field ${key}` }
-    if (key === 'enabled' || key === 'includeAssistantText') {
+    if (!ALLOWED_PATCH_KEYS.has(key)) return { message: `set: unknown field ${key}` }
+    if (BOOLEAN_KEYS.has(key)) {
       if (typeof value !== 'boolean') return { message: `set: ${key} must be a boolean` }
     } else if (key === 'maxBodyChars') {
       if (typeof value !== 'number' || !Number.isFinite(value)) return { message: 'set: maxBodyChars must be a number' }
       if (!Number.isInteger(value) || value < MIN_BODY_CHARS || value > MAX_BODY_CHARS) {
         return { message: `set: maxBodyChars must be an integer between ${MIN_BODY_CHARS} and ${MAX_BODY_CHARS}` }
       }
-    } else if (key === 'barkUrl' || key === 'group') {
+    } else if (key === 'minDurationSec') {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return { message: 'set: minDurationSec must be a number' }
+      if (!Number.isInteger(value) || value < MIN_DURATION_SEC || value > MAX_DURATION_SEC) {
+        return { message: `set: minDurationSec must be an integer between ${MIN_DURATION_SEC} and ${MAX_DURATION_SEC}` }
+      }
+    } else if (key === 'barkUrl' || key === 'group' || key === 'sound' || key === 'dshBaseUrl') {
       if (typeof value !== 'string') return { message: `set: ${key} must be a string` }
+    } else if (key === 'quietHoursStart' || key === 'quietHoursEnd') {
+      if (typeof value !== 'string' || !isValidTimeOfDay(value)) {
+        return { message: `set: ${key} must be a 24-hour HH:MM time string` }
+      }
+    } else if (key === 'quietHoursMode') {
+      if (value !== 'mute' && value !== 'passive') {
+        return { message: 'set: quietHoursMode must be "mute" or "passive"' }
+      }
     } else if (key === 'events') {
       if (typeof value !== 'object' || value === null || Array.isArray(value)) {
         return { message: 'set: events must be an object' }
@@ -96,8 +144,17 @@ export function validateSetPatch(patch: unknown): { message?: string; patch?: Ba
       }
     }
   }
-  const next = { ...record }
-  if (typeof record.barkUrl === 'string') {
+
+  const next: Record<string, unknown> = { ...record }
+  const clearBarkUrl = record.clearBarkUrl === true
+  Reflect.deleteProperty(next, 'clearBarkUrl')
+
+  if (clearBarkUrl) {
+    if (typeof record.barkUrl === 'string' && record.barkUrl.trim().length > 0) {
+      return { message: 'set: cannot set barkUrl and clearBarkUrl together' }
+    }
+    next.barkUrl = ''
+  } else if (typeof record.barkUrl === 'string') {
     const raw = record.barkUrl
     const normalized = sanitizeBarkUrl(raw)
     if (raw.trim().length === 0) {
@@ -109,11 +166,33 @@ export function validateSetPatch(patch: unknown): { message?: string; patch?: Ba
       next.barkUrl = normalized
     }
   }
+
+  if (typeof record.sound === 'string') {
+    const trimmed = record.sound.trim()
+    if (trimmed.length > MAX_SOUND_LENGTH) {
+      return { message: `set: sound must be at most ${MAX_SOUND_LENGTH} characters` }
+    }
+    next.sound = trimmed
+  }
+
+  if (typeof record.dshBaseUrl === 'string') {
+    const raw = record.dshBaseUrl.trim()
+    if (raw.length === 0) {
+      next.dshBaseUrl = ''
+    } else {
+      const normalized = sanitizeBaseUrl(raw)
+      if (normalized.length === 0) {
+        return { message: 'set: dshBaseUrl must be a valid http(s) URL' }
+      }
+      next.dshBaseUrl = normalized
+    }
+  }
+
   return { patch: next as BarkSetPatch }
 }
 
 /** Re-exported so the Host service normalizes with the same helper. */
-export { sanitizeBarkUrl }
+export { sanitizeBarkUrl, sanitizeBaseUrl }
 
 /** Materialize an identity parser typed to one contract value. */
 const codec = <T>(typeSymbol: string): TypertCodec => ({

@@ -2,14 +2,14 @@
 
 [![awesome · DSH plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 
-> **License:** MIT · **Requires:** Node ^22.19 · **DSH:** 0.2.2-rc.1 (inlined client module table era) · **Platform:** DSH Host + Web settings page
+> **License:** MIT · **Requires:** Node ^24.22.3 || >=26.13.1 · **DSH:** 0.3.0-rc.1 (`^0.3.0-alpha.1`) · **Platform:** DSH Host + Web settings page
 
 **[English](README.md) · [简体中文](README.zh-CN.md)**
 
 A [Bark](https://github.com/Finb/Bark) push-notification plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH): the **DSH Host** listens for events such as turn completion, waiting for your answer, and waiting for approval, and pushes notifications to your iPhone through a Bark Server. Notifications are sent entirely from the Host, so closing or refreshing the browser does not affect delivery. The machine running the Host must remain awake, with DSH running and network access available.
 
-- **Host half** (`src/index.ts` + `lib/*.js`): session/event listener + Bark HTTP sending + the plugin entry's own `Config` schema (volatile fields persisted and hot-applied through DSH 0.2's `ctx.settings` document) + the `barkNotify` Typert Remote served on the shared `/api` channel.
-- **Browser half** (`src/client/` + `lib/client.js`): registers a `settings.section` slot; the form calls the mounted `barkNotify` Remote namespace. **The Bark URL never crosses the wire to the browser** — only a masked status is shown (configured: `••••••••3F82`).
+- **Host half** (`src/index.ts` + `lib/*.js`): session/event listener + Bark HTTP sending + the plugin entry's own `Config` schema (volatile fields persisted and hot-applied through DSH's `ctx.settings` document) + the `barkNotify` Typert Remote served on the shared `/api` channel.
+- **Browser half** (`src/client/` + auto-built `lib/client.js`): registers both `settings.section` and `settings.section.icon` slots; the form calls the mounted `barkNotify` Remote namespace. **The Bark URL never crosses the wire to the browser** — only a masked status is shown (configured: `••••••••3F82`), with an explicit **Clear** button to remove the stored secret.
 
 <p align="center">
   <img width="900" alt="Settings page" src="docs/images/settings-page.png" />
@@ -37,7 +37,16 @@ A [Bark](https://github.com/Finb/Bark) push-notification plugin for [DeepSeek Ha
 | 🔐 Awaiting your approval | `approval/asked` | On | `timeSensitive` |
 | 📋 Plan awaiting confirmation | `tool/call` `exit_plan_mode` | Off | `timeSensitive` |
 
-The notification title is fixed to the workspace name (last path segment of `session.header.cwd`); the status is placed on the first line of the body. Optional extras: the AI's last reply text, a body length cap, and a Bark Group.
+The notification title is fixed to the workspace name (last path segment of `session.header.cwd`); the status is placed on the first line of the body.
+
+### Additional features (v0.3.0)
+
+- **Subagent filtering:** DSH 0.3 subagent sessions (`origin: 'subagent'`) stay silent by default to avoid notification spam; toggle **Include subagent notifications** if you want them.
+- **Min turn duration:** Skip `completed` / `aborted` pushes shorter than `N` seconds (`0` disables the threshold). Errors, approvals, questions, and plan reviews always notify.
+- **Quiet hours (DND):** Host-local time window supporting overnight ranges (e.g. `23:00 → 08:00`), with either **Passive** mode (silent push without sound) or **Mute** mode (skip pushing).
+- **Bark sound & click-to-open DSH URL:** Optionally configure a Bark sound name (e.g. `minuet`, `bell`, `calypso`) and a DSH Web base URL so tapping a push opens the corresponding session.
+- **Transient retry & delivery status:** Automatic exponential-backoff retries on network/timeout/5xx errors (never retrying 4xx), plus an in-memory last-delivery status indicator on the settings page.
+- **Structured abort reasons:** DSH 0.3 `aborted` notifications include the cancel cause (`user`, `parent`, `hook`, or `disposed`).
 
 ## Installation
 
@@ -81,10 +90,10 @@ Users with an older Git revision installed must update or reinstall a revision c
 
 ## Development
 
-    pnpm install              # typescript / @types/node + the DSH 0.2 peer types (lockfile: pnpm-lock.yaml)
-    pnpm run typecheck        # Host half against the installed DSH 0.2 packages
-    pnpm run typecheck:client # browser-half source against the DSH 0.2 client packages
-    pnpm run build            # tsc compiles the Host half to lib/; the client bundle is maintained directly in lib/client.js
+    pnpm install              # typescript / @types/node + the DSH 0.3 peer types (lockfile: pnpm-lock.yaml)
+    pnpm run typecheck        # Host half against the installed DSH 0.3 packages
+    pnpm run typecheck:client # browser-half source against the DSH 0.3 client packages
+    pnpm run build            # tsc compiles the Host half to lib/ and esbuild bundles src/client/ into lib/client.js
     pnpm test                 # node:test unit + smoke tests (send / mapping / defaults / dedup / masking / remote contract / client bundle)
 
 ## Structure

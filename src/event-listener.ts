@@ -2,7 +2,7 @@
  * dsh-notify-bark Host event listener: watches the `session/event` firehose
  * and maps turn endings, user questions, plan reviews, and approval requests
  * onto Bark pushes. Everything runs on the Host, so the browser being closed
- * does not matter — the same path dsh-im-bridge uses for WeChat.
+ * does not matter.
  * @module dsh-notify-bark/event-listener
  */
 
@@ -12,14 +12,16 @@ import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 // Type-only: pulls dsh-user-approval's session event-map augmentation, which
 // adds the approval/asked event to the SessionEventMap interface.
 import type {} from '@deepseek-ai/dsh-user-approval'
-import { BARK_ERROR_CODES, BarkSendError, sendBark } from './bark-service.ts'
+import { BARK_ERROR_CODES, BarkSendError, buildSessionUrl, sendBark, type BarkPayload } from './bark-service.ts'
 import {
   EVENT_META,
   TURN_END_EVENT_FLAG,
+  isInQuietHours,
   sanitizeBarkUrl,
+  type BarkDeliveryRecord,
   type BarkEventSettings,
   type BarkSettings,
-} from './settings-store.ts'
+} from './constants.ts'
 
 /** Workspace title for a session: last path segment of its cwd, else its id. */
 export function workspaceNameOf(session: Session): string {
@@ -35,6 +37,14 @@ export interface NotificationIntent {
   headline: string
   /** Event-specific detail line (error message, question text, …). */
   detail: string
+}
+
+/** Optional hooks for observing deliveries or injecting a deterministic clock in tests. */
+export interface EventListenerOptions {
+  /** Called whenever a Bark push settles (succeeded or failed). */
+  onDelivery?: (record: BarkDeliveryRecord) => void
+  /** Clock thunk for quiet-hours & turn-duration evaluation (defaults to `() => new Date()`). */
+  now?: () => Date
 }
 
 /**
@@ -55,8 +65,7 @@ export function assistantTextOf(event: SessionEvent): string {
 /**
  * Scan an event list backwards for the newest assistant reply text. Kept as a
  * pure helper (and the unit-test seam); the live listener instead tracks the
- * latest reply incrementally, because DSH 0.2 removed synchronous session-log
- * reads.
+ * latest reply incrementally.
  * @param events - session events in log order.
  * @returns the newest assistant text, or an empty string.
  */
@@ -68,6 +77,26 @@ export function lastAssistantText(events: readonly SessionEvent[]): string {
     if (text.length > 0) return text
   }
   return ''
+}
+
+/** Format DSH 0.3 `TurnEndCancelCause` into a concise human-readable line. */
+function abortedDetailOf(reason: unknown): string {
+  if (typeof reason !== 'object' || reason === null || !('kind' in reason)) return ''
+  const cause = reason as { kind: string; reason?: string }
+  switch (cause.kind) {
+    case 'user':
+      return '已手动中止'
+    case 'parent':
+      return '由父会话中止'
+    case 'hook':
+      return typeof cause.reason === 'string' && cause.reason.trim().length > 0
+        ? `被 Hook 中止：${cause.reason.trim()}`
+        : '被 Hook 中止'
+    case 'disposed':
+      return '因宿主关闭而中止'
+    default:
+      return ''
+  }
 }
 
 /**
@@ -93,6 +122,8 @@ export function intentOfEvent(event: SessionEvent): NotificationIntent | undefin
         detail = '某一步骤达到输出 Token 上限'
       } else if (event.data.reason.kind === 'interrupted') {
         detail = '会话曾被异常中断，等待恢复'
+      } else if (event.data.reason.kind === 'aborted') {
+        detail = abortedDetailOf(event.data.reason.reason)
       }
       return { flag, headline: meta.headline, detail }
     }
@@ -162,41 +193,63 @@ export function createDedupLedger(maxEntries = 500): { test(key: string): boolea
   }
 }
 
+function lruSet<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  map.delete(key)
+  map.set(key, value)
+  if (map.size > maxSize) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+}
+
 /**
  * Subscribe the plugin to `session/event` and push Bark notifications.
  * @param ctx - plugin context.
  * @param getSettings - live settings thunk (follows the settings section).
  * @param deliverySignal - cancels pending sends when the plugin unloads.
+ * @param options - optional delivery observer & clock override.
  * @returns the disposer removing the listener (cordis ctx.on returns one).
  */
-export function createEventListener(ctx: Context, getSettings: () => BarkSettings, deliverySignal?: AbortSignal): () => void {
+export function createEventListener(
+  ctx: Context,
+  getSettings: () => BarkSettings,
+  deliverySignal?: AbortSignal,
+  options?: EventListenerOptions,
+): () => void {
   const dedup = createDedupLedger()
-  // Newest assistant reply per session, tracked from the same firehose the
-  // notifications ride, so turn/end never needs a synchronous session-log read
-  // (DSH 0.2 removed `session.events`). Insertion order is the LRU order.
-  const lastReply = new Map<string, string>()
   const maxTrackedSessions = 200
+  const lastReply = new Map<string, string>()
+  const turnStartedAt = new Map<string, number>()
+  const getNow = options?.now ?? (() => new Date())
 
   const listener = (session: Session, event: SessionEvent): void => {
+    const sessionKey = String(session.id)
+
+    if (event.type === 'turn/start') {
+      lruSet(turnStartedAt, sessionKey, getNow().getTime(), maxTrackedSessions)
+      return
+    }
+
     if (event.type === 'assistant/message') {
       const text = assistantTextOf(event)
       if (text.length > 0) {
-        const key = String(session.id)
-        lastReply.delete(key)
-        lastReply.set(key, text)
-        if (lastReply.size > maxTrackedSessions) {
-          const oldest = lastReply.keys().next().value
-          if (oldest !== undefined) lastReply.delete(oldest)
-        }
+        lruSet(lastReply, sessionKey, text, maxTrackedSessions)
       }
       return
     }
 
     // One push per logical event, even across reconnects or reloads.
-    if (!dedup.test(`${session.id}:${event.seq}`)) return
+    if (!dedup.test(`${sessionKey}:${event.seq}`)) return
+
+    const startedAt = event.type === 'turn/end' ? turnStartedAt.get(sessionKey) : undefined
+    if (event.type === 'turn/end') turnStartedAt.delete(sessionKey)
 
     const settings = getSettings()
     if (!settings.enabled) return
+
+    // DSH 0.3 subagent child sessions (`origin: 'subagent'`) stay silent unless opted in.
+    if (session.header.origin === 'subagent' && !settings.includeSubagents) return
+
     const endpoint = sanitizeBarkUrl(settings.barkUrl)
     if (endpoint.length === 0) return
 
@@ -204,20 +257,48 @@ export function createEventListener(ctx: Context, getSettings: () => BarkSetting
     if (intent === undefined) return
     if (!settings.events[intent.flag]) return
 
-    const assistantText = event.type === 'turn/end' ? (lastReply.get(String(session.id)) ?? '') : ''
+    // Suppress short turns for routine completed / aborted turns only.
+    const nowDate = getNow()
+    if (
+      (intent.flag === 'completed' || intent.flag === 'aborted')
+      && settings.minDurationSec > 0
+      && startedAt !== undefined
+      && nowDate.getTime() - startedAt < settings.minDurationSec * 1000
+    ) {
+      return
+    }
+
+    // Quiet-hours handling: mute skips completely; passive downgrades level and drops sound.
+    const inQuiet = settings.quietHoursEnabled
+      && isInQuietHours(nowDate, settings.quietHoursStart, settings.quietHoursEnd)
+    if (inQuiet && settings.quietHoursMode === 'mute') return
+
+    const assistantText = event.type === 'turn/end' ? (lastReply.get(sessionKey) ?? '') : ''
     const meta = EVENT_META[intent.flag]
     const body = composeBody(intent, settings, assistantText)
 
-    void sendBark(endpoint, {
+    const payload: BarkPayload = {
       title: workspaceNameOf(session),
       body,
       group: settings.group,
-      level: meta.level,
-    }, undefined, deliverySignal).catch((error: unknown) => {
-      if (error instanceof BarkSendError && error.code === BARK_ERROR_CODES.CANCELLED) return
-      const message = error instanceof BarkSendError ? error.message : '未知错误'
-      ctx.logger.warn(`[bark-notify] 推送失败：${message}`)
-    })
+      level: inQuiet ? 'passive' : meta.level,
+    }
+    const sound = settings.sound.trim()
+    if (!inQuiet && sound.length > 0) payload.sound = sound
+    const url = buildSessionUrl(settings.dshBaseUrl, sessionKey)
+    if (url !== undefined) payload.url = url
+
+    void sendBark(endpoint, payload, undefined, deliverySignal).then(
+      () => {
+        options?.onDelivery?.({ at: getNow().getTime(), event: intent.flag, ok: true })
+      },
+      (error: unknown) => {
+        if (error instanceof BarkSendError && error.code === BARK_ERROR_CODES.CANCELLED) return
+        const message = error instanceof BarkSendError ? error.message : '未知错误'
+        options?.onDelivery?.({ at: getNow().getTime(), event: intent.flag, ok: false, error: message })
+        ctx.logger.warn(`[bark-notify] 推送失败：${message}`)
+      },
+    )
   }
 
   return ctx.on('session/event', listener)

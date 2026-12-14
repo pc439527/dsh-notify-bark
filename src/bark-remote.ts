@@ -4,16 +4,14 @@
  * The service rides DSH's Typert Remote path: `TypertRemoteService` publishes
  * the binding, the Gateway discovers the `@Remote` methods (SRC mode derives
  * the descriptor from the live method signatures), and every browser call
- * crosses the authenticated shared /api channel the same way the official
- * surfaces do. The service stays business-only: validation, masked reads, and
- * Host-side persistence.
+ * crosses the authenticated shared /api channel.
  * @module dsh-notify-bark/bark-remote
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { BARK_ERROR_CODES, BarkSendError, buildTestPayload, sendBark } from './bark-service.ts'
-import { maskBarkUrl, type BarkSettings } from './settings-store.ts'
+import { maskBarkUrl, type BarkDeliveryRecord, type BarkSettings } from './constants.ts'
 import {
   BARK_REMOTE_NAMESPACE,
   type BarkGetValue,
@@ -31,6 +29,10 @@ export interface BarkRemoteDeps {
   deliverySignal?: AbortSignal
   /** Persist a validated patch into the plugin's settings namespace. */
   update(patch: BarkSetPatch): Promise<void>
+  /** Read the most recent Host-side delivery outcome (optional). */
+  getLastDelivery?: () => BarkDeliveryRecord | null
+  /** Record the outcome of a delivery attempt (optional). */
+  recordDelivery?: (record: BarkDeliveryRecord) => void
 }
 
 /**
@@ -56,8 +58,21 @@ export class BarkSettingsRemote extends TypertRemoteService {
         includeAssistantText: settings.includeAssistantText,
         maxBodyChars: settings.maxBodyChars,
         group: settings.group,
+        includeSubagents: settings.includeSubagents,
+        sound: settings.sound,
+        dshBaseUrl: settings.dshBaseUrl,
+        minDurationSec: settings.minDurationSec,
+        quietHoursEnabled: settings.quietHoursEnabled,
+        quietHoursStart: settings.quietHoursStart,
+        quietHoursEnd: settings.quietHoursEnd,
+        quietHoursMode: settings.quietHoursMode,
       },
-      status: { enabled: settings.enabled, configured, masked },
+      status: {
+        enabled: settings.enabled,
+        configured,
+        masked,
+        lastDelivery: this.deps.getLastDelivery?.() ?? null,
+      },
     }
   }
 
@@ -74,15 +89,25 @@ export class BarkSettingsRemote extends TypertRemoteService {
     const settings = this.deps.getSettings()
     const resolved = typeof group === 'string' && group.trim().length > 0 ? group.trim() : settings.group
     try {
-      await sendBark(settings.barkUrl, buildTestPayload(resolved), undefined, this.deps.deliverySignal)
+      await sendBark(
+        settings.barkUrl,
+        buildTestPayload(resolved, settings.sound, settings.dshBaseUrl),
+        undefined,
+        this.deps.deliverySignal,
+      )
+      this.deps.recordDelivery?.({ at: Date.now(), event: 'test', ok: true })
     } catch (error) {
-      if (!(error instanceof BarkSendError)) throw new RemoteError('gateway/internal', 'Bark 测试推送失败', {})
+      if (!(error instanceof BarkSendError)) {
+        this.deps.recordDelivery?.({ at: Date.now(), event: 'test', ok: false, error: 'Bark 测试推送失败' })
+        throw new RemoteError('gateway/internal', 'Bark 测试推送失败', {})
+      }
       if (error.code === BARK_ERROR_CODES.NOT_CONFIGURED) {
         throw new RemoteError('gateway/bad-request', `${error.message}，请先修正并保存`, {})
       }
       if (error.code === BARK_ERROR_CODES.CANCELLED) {
         throw new RemoteError('gateway/cancelled', error.message, {})
       }
+      this.deps.recordDelivery?.({ at: Date.now(), event: 'test', ok: false, error: error.message })
       throw new RemoteError('gateway/internal', error.message, {})
     }
     return { sent: true }

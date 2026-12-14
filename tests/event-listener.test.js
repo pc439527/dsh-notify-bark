@@ -4,6 +4,7 @@ import {
   assistantTextOf,
   composeBody,
   createDedupLedger,
+  createEventListener,
   intentOfEvent,
   lastAssistantText,
   workspaceNameOf,
@@ -127,4 +128,79 @@ test('dedup ledger admits each key once', () => {
   assert.equal(ledger.test('s1:5'), true)
   assert.equal(ledger.test('s1:5'), false)
   assert.equal(ledger.test('s1:6'), true)
+})
+
+test('intentOfEvent formats DSH 0.3 aborted causes and ignores forked turn/end', () => {
+  assert.equal(
+    intentOfEvent(event('turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } })).detail,
+    '已手动中止',
+  )
+  assert.equal(
+    intentOfEvent(event('turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'parent' } } })).detail,
+    '由父会话中止',
+  )
+  assert.equal(
+    intentOfEvent(event('turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'hook', reason: 'budget' } } })).detail,
+    '被 Hook 中止：budget',
+  )
+  assert.equal(
+    intentOfEvent(event('turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'disposed' } } })).detail,
+    '因宿主关闭而中止',
+  )
+  assert.equal(
+    intentOfEvent(event('turn/end', { turn: 1, reason: { kind: 'forked' } })),
+    undefined,
+  )
+})
+
+test('createEventListener applies quiet-hours passive downgrade and mute suppression', async () => {
+  const pushed = []
+  const deliveries = []
+  globalThis.fetch = async (_url, init) => {
+    pushed.push(JSON.parse(init.body))
+    return new Response('{"code":200}', { status: 200 })
+  }
+
+  let settings = {
+    ...DEFAULT_SETTINGS,
+    barkUrl: 'https://api.day.app/testkey',
+    sound: 'minuet',
+    quietHoursEnabled: true,
+    quietHoursStart: '23:00',
+    quietHoursEnd: '08:00',
+    quietHoursMode: 'passive',
+  }
+  let listener
+  const fakeCtx = {
+    on: (_ev, fn) => {
+      listener = fn
+      return () => {}
+    },
+    logger: { warn: () => {} },
+  }
+  createEventListener(fakeCtx, () => settings, undefined, {
+    now: () => new Date(2026, 0, 1, 23, 30),
+    onDelivery: (rec) => deliveries.push(rec),
+  })
+
+  // Passive mode downgrades level to passive and omits sound.
+  listener(
+    { id: 's-quiet-1', header: { cwd: '/tmp/app' } },
+    event('turn/end', { turn: 1, reason: { kind: 'completed' } }, 1),
+  )
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(pushed.length, 1)
+  assert.equal(pushed[0].level, 'passive')
+  assert.equal(pushed[0].sound, undefined)
+  assert.equal(deliveries.length, 1)
+  assert.equal(deliveries[0].ok, true)
+
+  // Mute mode skips pushing altogether.
+  settings = { ...settings, quietHoursMode: 'mute' }
+  listener(
+    { id: 's-quiet-2', header: { cwd: '/tmp/app' } },
+    event('turn/end', { turn: 1, reason: { kind: 'completed' } }, 2),
+  )
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(pushed.length, 1)
 })

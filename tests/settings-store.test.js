@@ -5,9 +5,12 @@ import {
   DEFAULT_SETTINGS,
   EVENT_META,
   TURN_END_EVENT_FLAG,
+  isInQuietHours,
+  isValidTimeOfDay,
   maskBarkUrl,
   readBarkSettings,
   sanitizeBarkUrl,
+  sanitizeBaseUrl,
 } from '../lib/settings-store.js'
 
 test('defaults ship with the documented event toggles', () => {
@@ -90,6 +93,41 @@ test('Config marks the endpoint secret and every editable field volatile', () =>
   assert.equal(metaOf('enabled').volatile, true)
   assert.equal(metaOf('events').volatile, true)
   assert.equal(metaOf('maxBodyChars').volatile, true)
+  assert.equal(metaOf('includeSubagents').volatile, true)
+  assert.equal(metaOf('sound').volatile, true)
+  assert.equal(metaOf('dshBaseUrl').volatile, true)
+  assert.equal(metaOf('minDurationSec').volatile, true)
+  assert.equal(metaOf('quietHoursEnabled').volatile, true)
+  assert.equal(metaOf('quietHoursStart').volatile, true)
+  assert.equal(metaOf('quietHoursEnd').volatile, true)
+  assert.equal(metaOf('quietHoursMode').volatile, true)
+})
+
+test('quiet-hours time validation and window evaluation support same-day and overnight ranges', () => {
+  assert.equal(isValidTimeOfDay('00:00'), true)
+  assert.equal(isValidTimeOfDay('23:59'), true)
+  assert.equal(isValidTimeOfDay('24:00'), false)
+  assert.equal(isValidTimeOfDay('8:00'), false)
+
+  // Overnight 23:00 -> 08:00
+  assert.equal(isInQuietHours(new Date(2026, 0, 1, 23, 0), '23:00', '08:00'), true)
+  assert.equal(isInQuietHours(new Date(2026, 0, 1, 2, 30), '23:00', '08:00'), true)
+  assert.equal(isInQuietHours(new Date(2026, 0, 1, 8, 0), '23:00', '08:00'), false)
+  assert.equal(isInQuietHours(new Date(2026, 0, 1, 14, 0), '23:00', '08:00'), false)
+
+  // Same-day 12:00 -> 14:00
+  assert.equal(isInQuietHours(new Date(2026, 0, 1, 12, 30), '12:00', '14:00'), true)
+  assert.equal(isInQuietHours(new Date(2026, 0, 1, 14, 0), '12:00', '14:00'), false)
+
+  // Equal bounds disable the window
+  assert.equal(isInQuietHours(new Date(2026, 0, 1, 23, 0), '23:00', '23:00'), false)
+})
+
+test('sanitizeBaseUrl normalizes valid http(s) URLs and rejects invalid ones', () => {
+  assert.equal(sanitizeBaseUrl('https://dsh.example.com///'), 'https://dsh.example.com')
+  assert.equal(sanitizeBaseUrl('https://dsh.example.com/sub/?a=1#h'), 'https://dsh.example.com/sub')
+  assert.equal(sanitizeBaseUrl('ftp://dsh.example.com'), '')
+  assert.equal(sanitizeBaseUrl('not a url'), '')
 })
 
 test('readBarkSettings unwraps volatile references and defaults missing event keys', () => {

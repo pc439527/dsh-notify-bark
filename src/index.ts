@@ -10,7 +10,8 @@
  *   3. the barkNotify Typert Remote the settings section reads and writes
  *      through the shared /api channel (the Bark URL never rides a read).
  *
- * The browser half (the `./client` entry) registers the settings section.
+ * The browser half (the `./client` entry) registers the settings section and
+ * its navigation icon.
  * @module dsh-notify-bark
  */
 
@@ -24,7 +25,7 @@ import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import { createEventListener } from './event-listener.ts'
 import { registerBarkRemote } from './bark-remote.ts'
-import { Config, readBarkSettings, type BarkSettings } from './settings-store.ts'
+import { Config, readBarkSettings, type BarkDeliveryRecord, type BarkSettings } from './settings-store.ts'
 import type { BarkSetPatch } from './remote-contract.ts'
 
 /** Stable cordis plugin name (matches the cordis.patch.yml insert id). */
@@ -37,8 +38,8 @@ export const name = 'bark-notify'
 export const inject: string[] = []
 
 /**
- * The plugin entry's profile id. DSH 0.2 addresses settings by profile entry
- * id, and `cordis.patch.yml` inserts this row as `bark-notify`; every write
+ * The plugin entry's profile id. DSH addresses settings by profile entry id,
+ * and `cordis.patch.yml` inserts this row as `bark-notify`; every write
  * through `ctx.settings` is keyed by this value.
  */
 export const PROFILE_ENTRY_ID = 'bark-notify'
@@ -56,6 +57,12 @@ export function apply(ctx: Context, config: Config): void {
   const read = (): BarkSettings => readBarkSettings(config)
   const delivery = new AbortController()
   ctx.effect(() => () => delivery.abort(), 'bark-notify: cancel pending deliveries')
+
+  // Track the most recent Host-side delivery outcome in memory for the settings UI.
+  let lastDelivery: BarkDeliveryRecord | null = null
+  const recordDelivery = (record: BarkDeliveryRecord): void => {
+    lastDelivery = record
+  }
 
   // The settings service may be absent (headless compositions); writes then
   // reject with an actionable message instead of failing plugin load.
@@ -78,6 +85,8 @@ export function apply(ctx: Context, config: Config): void {
   registerBarkRemote(ctx, {
     getSettings: read,
     deliverySignal: delivery.signal,
+    getLastDelivery: () => lastDelivery,
+    recordDelivery,
     update: async (patch: BarkSetPatch) => {
       const run = async (): Promise<void> => {
         const forms = settings
@@ -92,5 +101,5 @@ export function apply(ctx: Context, config: Config): void {
     },
   })
 
-  createEventListener(ctx, read, delivery.signal)
+  createEventListener(ctx, read, delivery.signal, { onDelivery: recordDelivery })
 }
