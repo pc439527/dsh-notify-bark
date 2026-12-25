@@ -251,6 +251,7 @@ test('shipped client bundle mounts the remote and registers the settings section
   const mounted = []
   const dictionaries = []
   const calls = []
+  let injectedServices = []
   const namespace = {
     async get() {
       calls.push('get')
@@ -272,7 +273,7 @@ test('shipped client bundle mounts the remote and registers the settings section
     },
   }
   const scope = {
-    get: (service) => (service === 'remote' ? remote : service === 'remote.barkNotify' ? namespace : undefined),
+    get: (service) => (service === 'remote' ? remote : service === 'remote:barkNotify' ? namespace : undefined),
     locale: { bind: () => (key) => key },
     slots: {
       inject(_key, callback) {
@@ -291,7 +292,8 @@ test('shipped client bundle mounts the remote and registers the settings section
     effect(callback) {
       callback()
     },
-    inject(_services, callback) {
+    inject(services, callback) {
+      injectedServices = services
       callback(scope)
     },
     locale: {
@@ -303,6 +305,8 @@ test('shipped client bundle mounts the remote and registers the settings section
   exports.apply(ctx)
 
   await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.ok(injectedServices.includes('remote:barkNotify'), 'client inject must use the DSH 0.4 associated service key')
+  assert.equal(injectedServices.includes('remote.barkNotify'), false, 'legacy dotted associated key must not be used')
   assert.equal(mounted.length, 1)
   assert.equal(mounted[0].package, barkRemote.package)
   assert.deepEqual(mounted[0].descriptors.map((d) => d.method), ['get', 'set', 'test'])

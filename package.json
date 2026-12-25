@@ -1,12 +1,12 @@
 {
   "name": "dsh-notify-bark",
   "description": "Bark 推送通知插件：DSH Host 端监听回合结束 / 等待回答 / 等待授权等事件，通过 Bark Server 推送到 iPhone。设置页经专用 RPC 读写 Host 配置（Bark 地址脱敏，不落地到浏览器）。",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "packageManager": "pnpm@11.21.0",
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
-    "dsh": "^0.3.0-alpha.1"
+    "dsh": "^0.4.0-alpha.1"
   },
   "license": "MIT",
   "repository": {
@@ -67,24 +67,24 @@
     }
   },
   "dependencies": {
-    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.1",
-    "@deepseek-ai/schemastery": "~3.20.0"
+    "@deepseek-ai/dsh-typert-protocol": "0.4.0-alpha.1",
+    "@deepseek-ai/schemastery": "~3.20.2-alpha.3"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0"
+    "@deepseek-ai/cordis": "~4.2.2-alpha.3"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-api-gateway": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-api-remotes": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-store": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-settings": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-session": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-settings": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-typert-registry": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-user-approval": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-api-gateway": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-api-remotes": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-locale": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-store": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-settings": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-client-ui-slots": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-session": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-settings": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-typert-registry": "0.4.0-alpha.1",
+    "@deepseek-ai/dsh-user-approval": "0.4.0-alpha.1",
     "@types/node": "^24.0.0",
     "@types/react": "~19.3.0",
     "@types/react-dom": "~19.3.0",

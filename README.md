@@ -2,7 +2,7 @@
 
 [![awesome · DSH plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 
-> **License:** MIT · **Requires:** Node ^24.22.3 || >=26.13.1 · **DSH:** 0.3.0-rc.1 (`^0.3.0-alpha.1`) · **Platform:** DSH Host + Web settings page
+> **License:** MIT · **Requires:** Node ^24.22.3 || >=26.13.1 · **DSH:** 0.4.0-alpha.1 (`^0.4.0-alpha.1`) · **Platform:** DSH Host + Web settings page
 
 **[English](README.md) · [简体中文](README.zh-CN.md)**
 
@@ -90,9 +90,9 @@ Users with an older Git revision installed must update or reinstall a revision c
 
 ## Development
 
-    pnpm install              # typescript / @types/node + the DSH 0.3 peer types (lockfile: pnpm-lock.yaml)
-    pnpm run typecheck        # Host half against the installed DSH 0.3 packages
-    pnpm run typecheck:client # browser-half source against the DSH 0.3 client packages
+    pnpm install              # typescript / @types/node + the DSH 0.4 peer types (lockfile: pnpm-lock.yaml)
+    pnpm run typecheck        # Host half against the installed DSH 0.4 packages
+    pnpm run typecheck:client # browser-half source against the DSH 0.4 client packages
     pnpm run build            # tsc compiles the Host half to lib/ and esbuild bundles src/client/ into lib/client.js
     pnpm test                 # node:test unit + smoke tests (send / mapping / defaults / dedup / masking / remote contract / client bundle)
 

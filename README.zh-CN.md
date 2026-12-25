@@ -2,7 +2,7 @@
 
 [![awesome · DSH plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 
-> **License:** MIT · **Requires:** Node ^24.22.3 || >=26.13.1 · **DSH:** 0.3.0-rc.1（`^0.3.0-alpha.1`） · **Platform:** DSH Host + Web 设置页
+> **License:** MIT · **Requires:** Node ^24.22.3 || >=26.13.1 · **DSH:** 0.4.0-alpha.1（`^0.4.0-alpha.1`） · **Platform:** DSH Host + Web 设置页
 
 **[English](README.md) · [简体中文](README.zh-CN.md)**
 
@@ -90,9 +90,9 @@
 
 ## 开发
 
-    pnpm install              # typescript / @types/node + DSH 0.3 peer 类型（锁文件 pnpm-lock.yaml）
-    pnpm run typecheck        # 用已安装的 DSH 0.3 包类型检查 Host 半端
-    pnpm run typecheck:client # 用 DSH 0.3 client 包类型检查浏览器半端源码
+    pnpm install              # typescript / @types/node + DSH 0.4 peer 类型（锁文件 pnpm-lock.yaml）
+    pnpm run typecheck        # 用已安装的 DSH 0.4 包类型检查 Host 半端
+    pnpm run typecheck:client # 用 DSH 0.4 client 包类型检查浏览器半端源码
     pnpm run build            # tsc 编译 Host 半端到 lib/，并通过 esbuild 从 src/client/ 自动打包 lib/client.js
     pnpm test                 # node:test 单元 + 冒烟测试（发送 / 映射 / 默认值 / 去重 / 脱敏 / remote 契约 / client bundle）
 

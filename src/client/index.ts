@@ -213,8 +213,8 @@ export function apply(ctx: ClientContext): void {
   // Mount the barkNotify contribution on the plugin fiber; every Consumer
   // awaits the handle before its first call.
   const mounted = ctx.remote.$mount(barkRemote)
-  ctx.inject(['slots', 'locale', 'remote', 'remote.barkNotify'], (scope) => {
-    const controller = new BarkSectionController(scope.get('remote.barkNotify') as BarkNotifyRemoteApi, mounted)
+  ctx.inject(['slots', 'locale', 'remote', 'remote:barkNotify'], (scope) => {
+    const controller = new BarkSectionController(scope.get('remote:barkNotify') as BarkNotifyRemoteApi, mounted)
     const bound = scope.locale.bind(NS)
     // The component consumes a broad string-keyed translate; the binder is
     // typed to the namespace key union, so widen it here.
